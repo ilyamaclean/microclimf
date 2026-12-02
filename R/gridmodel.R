@@ -2470,6 +2470,8 @@ runpointmodelasgrid <- function(weather, reqhgt = 0, dtm, vegp, soilc, tme,
     checkinputs(.climarrayrDomainMeanWeather(weather, tme), vegp, soilc, dtm, uzin = uzin)
   }
   vegp <- .resolveVegp(vegp, dtm)
+  li <- .landOnly(dtm, vegp, soilc, hor, NA, svf, slr, apr)
+  vegp <- li$vegp; soilc <- li$soilc; hor <- li$hor; svf <- li$svf; slr <- li$slr; apr <- li$apr
 
   # Put every climate field onto the terrain coordinate system and fill isolated
   # missing climate cells over land so each land cell has a complete forcing series.

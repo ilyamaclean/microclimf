@@ -1654,6 +1654,43 @@ createsoilc <- function(soiltype = "Clay loam", nlayers = 15, totalDepth = 2, sl
   list(hora = hor, svf = svf)
 }
 
+# Cells missing dtm or any input every land cell needs get NA in every
+# vegetation, soil and terrain input, so they are not modelled. dtm is kept,
+# so terrain derived from it is unchanged.
+.landOnly <- function(dtm, vegp, soilc, hor = NA, twi = NA, svf = NA, slr = NA, apr = NA) {
+  dtm <- .unpackRaster(dtm)
+  rows <- terra::nrow(dtm); cols <- terra::ncol(dtm); n <- rows * cols
+  isGrid <- function(v) is.numeric(v) && length(v) > 1 && length(v) %% n == 0
+  # TRUE for each cell (terra's order) with an NA in any layer of v
+  missingIn <- function(v) {
+    if (inherits(v, c("SpatRaster", "PackedSpatRaster"))) {
+      return(rowSums(is.na(terra::values(.unpackRaster(v), mat = TRUE))) > 0)
+    }
+    if (isGrid(v)) {  # matrix or array, rows x cols (x layers)
+      m <- matrix(rowSums(matrix(is.na(v), nrow = n)) > 0, rows, cols)
+      return(as.vector(t(m)))
+    }
+    rep(FALSE, n)
+  }
+  required <- c(list(dtm), vegp[c("hgt", "pai", "habitat")], soilc[c("soiltype", "groundr")],
+                list(hor, twi, svf, slr, apr))
+  drop <- Reduce(`|`, lapply(required, missingIn))
+  if (!any(drop)) {
+    return(list(vegp = vegp, soilc = soilc, hor = hor, twi = twi, svf = svf, slr = slr, apr = apr))
+  }
+  keep <- dtm
+  terra::values(keep) <- ifelse(drop, NA_real_, 1)
+  dropGrid <- as.vector(matrix(drop, rows, cols, byrow = TRUE))  # rows x cols order
+  setNA <- function(v) {
+    if (inherits(v, "PackedSpatRaster")) return(terra::wrap(terra::mask(terra::rast(v), keep)))
+    if (inherits(v, "SpatRaster")) return(terra::mask(v, keep))
+    if (isGrid(v)) v[rep(dropGrid, length(v) / n)] <- NA
+    v
+  }
+  list(vegp = lapply(vegp, setNA), soilc = lapply(soilc, setNA), hor = setNA(hor),
+       twi = setNA(twi), svf = setNA(svf), slr = setNA(slr), apr = setNA(apr))
+}
+
 # Text progress bar in terra's style, over n steps. finish() wipes it, leaving
 # the console at the start of an empty line.
 .progressBar <- function(n, show = TRUE) {
@@ -1730,6 +1767,9 @@ createsoilc <- function(soiltype = "Clay loam", nlayers = 15, totalDepth = 2, sl
                             nT, cores, maxmemGB, tilesize, workerFn, extraArgs = list(),
                             silent = FALSE) {
   dtm <- .unpackRaster(dtm)
+  li <- .landOnly(dtm, vegp, soilc, hor, twi, svf, slr, apr)
+  vegp <- li$vegp; soilc <- li$soilc; hor <- li$hor; twi <- li$twi
+  svf <- li$svf; slr <- li$slr; apr <- li$apr
   coresN <- .resolveCores(cores)
   if (coresN <= 1) {
     return(do.call(workerFn, c(list(dtm = dtm, vegp = vegp, soilc = soilc,
