@@ -19,6 +19,7 @@ rungridmodelbig(
   svf = NA,
   slr = NA,
   apr = NA,
+  mask = NULL,
   pathout = getwd(),
   tilesize = NA,
   toverlap = 0,
@@ -80,6 +81,13 @@ separate inputs to avoid edge effects.}
 \item{slr, apr}{slope and aspect in degrees. Calculated automatically from
 \code{dtm} if not supplied, but can also be provided as separate inputs to
 avoid edge effects.}
+
+\item{mask}{an optional raster with the same extent, resolution and
+coordinate reference system as \code{dtm}. Cells where it is \code{NA} are
+not modelled (their outputs are \code{NA}), and tiles with no other cells
+are skipped. Terrain is still calculated from the whole of \code{dtm}, so
+ground outside the mask still shades, shelters and drains into the cells
+that are modelled.}
 
 \item{pathout}{Directory in which tile outputs are written.}
 

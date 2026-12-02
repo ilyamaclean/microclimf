@@ -241,6 +241,12 @@ rungridmodel <- function(pointmodel, reqhgt = 0, dtm, vegp, soilc, tfact = 1.7,
 #' @param slr,apr slope and aspect in degrees. Calculated automatically from
 #'   \code{dtm} if not supplied, but can also be provided as separate inputs to
 #'   avoid edge effects.
+#' @param mask an optional raster with the same extent, resolution and
+#'   coordinate reference system as \code{dtm}. Cells where it is \code{NA} are
+#'   not modelled (their outputs are \code{NA}), and tiles with no other cells
+#'   are skipped. Terrain is still calculated from the whole of \code{dtm}, so
+#'   ground outside the mask still shades, shelters and drains into the cells
+#'   that are modelled.
 #' @param pathout Directory in which tile outputs are written.
 #' @param tilesize Optional tile width/height in pixels.
 #' @param toverlap Number of overlapping pixels retained around adjacent tiles.
@@ -259,7 +265,7 @@ rungridmodel <- function(pointmodel, reqhgt = 0, dtm, vegp, soilc, tfact = 1.7,
 rungridmodelbig <- function(pointmodel, reqhgt = 0, dtm, vegp, soilc, tfact = 1.7,
                              altcorrect = 0, out = NULL, splineveg = FALSE,
                              hor = NA, twi = NA, svf = NA, slr = NA, apr = NA,
-                             pathout = getwd(), tilesize = NA, toverlap = 0,
+                             mask = NULL, pathout = getwd(), tilesize = NA, toverlap = 0,
                              maxmemGB = 4, writeformat = "rds", scalefactor = NULL,
                              cores = "off", silent = FALSE) {
   .forceArgs()
@@ -312,6 +318,18 @@ rungridmodelbig <- function(pointmodel, reqhgt = 0, dtm, vegp, soilc, tfact = 1.
   show <- !isTRUE(silent)
   if (show) message("Terrain: horizon, sky view, slope and wetness of the whole area")
   dwt <- .domainWideTerrain(dtm, hor, twi, svf, slr, apr, show = show)
+
+  # Cells outside the mask are not modelled. The terrain above was calculated
+  # from the whole of dtm, so they still shade, shelter and drain into the
+  # cells that are; tiles left with no cells are skipped below.
+  if (!is.null(mask)) {
+    mask <- .unpackRaster(mask)
+    if (!terra::compareGeom(mask, dtm, stopOnError = FALSE)) {
+      stop("rungridmodelbig(): `mask` must have the same extent, resolution and ",
+           "coordinate reference system as `dtm`.", call. = FALSE)
+    }
+    dtm <- terra::mask(dtm, mask[[1]])
+  }
 
   rws <- ceiling(rows / tilesize)
   cls <- ceiling(cols / tilesize)
