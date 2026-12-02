@@ -347,8 +347,6 @@ Additionally, for the grid model, these are as follows:
 * `splineveg` - Logical indicating whether to interpolate seasonal vegetation layers smoothly rather than assigning discrete layers to days.
 * `saveout` - Logical; when set to `TRUE` the results are saved to `filename`.
 * `filename` - File path used when `saveout = TRUE`.
-* `twiwet` - topographic wetness index at and above which the ground is permanently saturated, such as along stream channels (default 10).
-* `twiref` - topographic wetness index at which soil moisture equals that of the point model. By default, the mean index of a typical landscape at the resolution of `dtm`.
 * `maxmemGB` - Memory budget (GB) used to choose tile size when parallelised. Used only when `cores` is set such that the model runs in parallel tiles; ignored with the default `cores = "off"`.
 * `tilesize` - Optional tile width/height in pixels. Used only when `cores` is set to run the model in parallel mode.
 
