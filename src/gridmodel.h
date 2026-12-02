@@ -136,10 +136,9 @@ namespace gridmodel {
     // capacity and topographic wetness. The reference moisture is first
     // expressed as a degree of saturation, shifted by the wetness anomaly in
     // logit space and held no drier than air-dry soil in the day's driest air,
-    // or the reference where that is drier. Each cell is then raised toward
-    // saturation by its wet weight, which is 1 on permanently wet ground.
+    // or the reference where that is drier.
     Rcpp::NumericVector soilmDistributeCpp(Rcpp::NumericMatrix Smax, Rcpp::NumericMatrix psie,
-        Rcpp::NumericMatrix b, Rcpp::NumericMatrix tadd, Rcpp::NumericMatrix wet,
+        Rcpp::NumericMatrix b, Rcpp::NumericMatrix tadd,
         Rcpp::NumericVector theta0, Rcpp::NumericVector Ta, Rcpp::NumericVector rh, int tsteps);
 
     // ========================================================================

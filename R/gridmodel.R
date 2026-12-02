@@ -31,12 +31,13 @@
 #'
 #' @details
 #' Soil moisture is distributed from the point model's by the topographic
-#' wetness index. A cell whose index is \code{twiref} takes the point model's
-#' soil moisture, a cell with a higher index is wetter and one with a lower
-#' index drier, by an amount set by \code{tfact}, but never drier than soil
-#' left air-dry by the day's driest air, or than the point model's soil where
-#' that is drier. Ground whose index is at or above \code{twiwet},
-#' such as a stream channel, is saturated at every time step.
+#' wetness index. A cell whose index equals the mean index of the landscape
+#' within about 1 km of it takes the point model's soil moisture, a cell with a
+#' higher index is wetter and one with a lower index drier, by an amount set by
+#' \code{tfact}, but never drier than soil left air-dry by the day's driest
+#' air, or than the point model's soil where that is drier. Comparing each cell
+#' with its surroundings keeps the result much the same whatever the
+#' resolution of \code{dtm} or the extent of the area modelled.
 #'
 #' For vegetation supplied as several layers, each field is treated as a
 #' sequence of seasonal states. With \code{splineveg = FALSE}, days are assigned
@@ -67,13 +68,6 @@
 #'   \code{dtm}.
 #' @param tfact coefficient determining sensitivity of soil moisture to
 #'   variation in topographic wetness.
-#' @param twiwet topographic wetness index at and above which the ground is
-#'   permanently wet: soil there is saturated at every time step. Set to
-#'   \code{Inf} for no permanently wet ground.
-#' @param twiref topographic wetness index at which soil moisture is that of
-#'   the point model. If \code{NULL}, the mean index of a typical landscape at
-#'   the resolution of \code{dtm}: 8 at 10 m, plus half the natural logarithm of
-#'   the ratio of the cell size to 10 m.
 #' @param altcorrect a single numeric value indicating whether to apply an
 #'   elevational lapse rate correction to temperatures (0 = no correction, 1 =
 #'   fixed lapse rate correction, 2 = humidity-dependent variable lapse rate
@@ -128,7 +122,7 @@
 #'   \code{tleaf}, but not \code{soilm}. \code{tleaf} holds values only in
 #'   cells where \code{reqhgt} lies within the canopy.
 #' @export
-rungridmodel <- function(pointmodel, reqhgt = 0, dtm, vegp, soilc, tfact = 1.7, twiwet = 10, twiref = NULL,
+rungridmodel <- function(pointmodel, reqhgt = 0, dtm, vegp, soilc, tfact = 1.7,
                           altcorrect = 0, hor = NA, twi = NA, svf = NA,
                           slr = NA, apr = NA, out = NULL, splineveg = FALSE,
                           saveout = FALSE, filename = NULL,
@@ -147,6 +141,9 @@ rungridmodel <- function(pointmodel, reqhgt = 0, dtm, vegp, soilc, tfact = 1.7, 
   }
 
   vegp <- .resolveVegp(vegp, dtm)
+  # Topographic wetness as each cell's anomaly from its surroundings, formed
+  # over the whole landscape before any tiling.
+  twi <- .wetnessAnomaly(dtm, twi)
   vegFieldNames <- c("hgt", "pai", "x", "leafr", "leaft", "clump", "Lfrac")
   isTimeVariant <- any(vapply(vegFieldNames, function(f) .nLayersOf(vegp[[f]]), integer(1)) > 1)
 
@@ -156,18 +153,18 @@ rungridmodel <- function(pointmodel, reqhgt = 0, dtm, vegp, soilc, tfact = 1.7, 
   # radiation, turbulence, soil and temperature calculations.
   dispatchOne <- function(dtm, vegp, soilc, hor, twi, svf, slr, apr) {
     if (!isArray && !isTimeVariant) {
-      .rungridmodel1(pointmodel, vegp, soilc, dtm, reqhgt = reqhgt, tfact = tfact, twiwet = twiwet, twiref = twiref,
+      .rungridmodel1(pointmodel, vegp, soilc, dtm, reqhgt = reqhgt, tfact = tfact,
                      hor = hor, twi = twi, svf = svf, slr = slr, apr = apr, out = out)
     } else if (isArray && !isTimeVariant) {
-      .rungridmodel2(pointmodel, vegp, soilc, dtm, reqhgt = reqhgt, tfact = tfact, twiwet = twiwet, twiref = twiref,
+      .rungridmodel2(pointmodel, vegp, soilc, dtm, reqhgt = reqhgt, tfact = tfact,
                      altcorrect = altcorrect, hor = hor, twi = twi, svf = svf,
                      slr = slr, apr = apr, out = out)
     } else if (!isArray && isTimeVariant) {
-      .rungridmodel3(pointmodel, vegp, soilc, dtm, reqhgt = reqhgt, tfact = tfact, twiwet = twiwet, twiref = twiref,
+      .rungridmodel3(pointmodel, vegp, soilc, dtm, reqhgt = reqhgt, tfact = tfact,
                      hor = hor, twi = twi, svf = svf, slr = slr, apr = apr, out = out,
                      splineveg = splineveg)
     } else {
-      .rungridmodel4(pointmodel, vegp, soilc, dtm, reqhgt = reqhgt, tfact = tfact, twiwet = twiwet, twiref = twiref,
+      .rungridmodel4(pointmodel, vegp, soilc, dtm, reqhgt = reqhgt, tfact = tfact,
                      altcorrect = altcorrect, hor = hor, twi = twi, svf = svf,
                      slr = slr, apr = apr, out = out, splineveg = splineveg)
     }
@@ -221,13 +218,6 @@ rungridmodel <- function(pointmodel, reqhgt = 0, dtm, vegp, soilc, tfact = 1.7, 
 #'   \code{dtm}.
 #' @param tfact coefficient determining sensitivity of soil moisture to
 #'   variation in topographic wetness.
-#' @param twiwet topographic wetness index at and above which the ground is
-#'   permanently wet: soil there is saturated at every time step. Set to
-#'   \code{Inf} for no permanently wet ground.
-#' @param twiref topographic wetness index at which soil moisture is that of
-#'   the point model. If \code{NULL}, the mean index of a typical landscape at
-#'   the resolution of \code{dtm}: 8 at 10 m, plus half the natural logarithm of
-#'   the ratio of the cell size to 10 m.
 #' @param altcorrect a single numeric value indicating whether to apply an
 #'   elevational lapse rate correction to temperatures (0 = no correction, 1 =
 #'   fixed lapse rate correction, 2 = humidity-dependent variable lapse rate
@@ -266,7 +256,7 @@ rungridmodel <- function(pointmodel, reqhgt = 0, dtm, vegp, soilc, tfact = 1.7, 
 #' @return Invisibly, the paths of tile files written (empty if every tile
 #'   was entirely non-land and so skipped -- not an error).
 #' @export
-rungridmodelbig <- function(pointmodel, reqhgt = 0, dtm, vegp, soilc, tfact = 1.7, twiwet = 10, twiref = NULL,
+rungridmodelbig <- function(pointmodel, reqhgt = 0, dtm, vegp, soilc, tfact = 1.7,
                              altcorrect = 0, out = NULL, splineveg = FALSE,
                              hor = NA, twi = NA, svf = NA, slr = NA, apr = NA,
                              pathout = getwd(), tilesize = NA, toverlap = 0,
@@ -290,6 +280,9 @@ rungridmodelbig <- function(pointmodel, reqhgt = 0, dtm, vegp, soilc, tfact = 1.
   dtm <- .unpackRaster(dtm)
   vegp <- .resolveVegp(lapply(vegp, .unpackRaster), dtm)
   soilc <- lapply(soilc, .unpackRaster)
+  # Topographic wetness as each cell's anomaly from its surroundings, formed
+  # over the whole landscape before tiling.
+  twi <- .wetnessAnomaly(dtm, twi)
 
   # The number of timesteps contributes to the memory cost of each spatial tile.
   if (isSingle) {
@@ -348,7 +341,7 @@ rungridmodelbig <- function(pointmodel, reqhgt = 0, dtm, vegp, soilc, tfact = 1.
          twii = terra::crop(dwt$twiR, e))
   }
   # What every tile shares.
-  common <- list(pointmodel = pointmodel, reqhgt = reqhgt, tfact = tfact, twiwet = twiwet, twiref = twiref, altcorrect = altcorrect,
+  common <- list(pointmodel = pointmodel, reqhgt = reqhgt, tfact = tfact, altcorrect = altcorrect,
                  out = out, splineveg = splineveg,
                  scalefactor = scalefactor, writeformat = writeformat, outdir = outdir,
                  rowWidth = nchar(as.character(rws)), colWidth = nchar(as.character(cls)))
@@ -412,7 +405,7 @@ rungridmodelbig <- function(pointmodel, reqhgt = 0, dtm, vegp, soilc, tfact = 1.
   # across independent tiles rather than nested within them.
   resulti <- rungridmodel(common$pointmodel, reqhgt = common$reqhgt, dtm = dtmi,
                           vegp = .unwrapFromWorker(job$vegpi), soilc = .unwrapFromWorker(job$soilci),
-                          tfact = common$tfact, twiwet = common$twiwet, twiref = common$twiref,
+                          tfact = common$tfact,
                           altcorrect = common$altcorrect, hor = job$hori,
                           twi = .unwrapFromWorker(job$twii), svf = .unwrapFromWorker(job$svfi),
                           slr = .unwrapFromWorker(job$slri), apr = .unwrapFromWorker(job$apri),
@@ -547,7 +540,7 @@ mosaicblend <- function(path, field = NULL, format = c("rds", "nc")) {
 # own vegetation, radiation geometry, exposure, soil and topographic wetness.
 # The calculation proceeds from radiation/wind, through soil moisture and ground
 # temperature, to canopy temperature and finally the requested vertical profile.
-.gridmodelCore1 <- function(pointmodel, vegp, soilc, dtm, reqhgt = 0, tfact = 1.7, twiwet = 10, twiref = NULL,
+.gridmodelCore1 <- function(pointmodel, vegp, soilc, dtm, reqhgt = 0, tfact = 1.7,
                            hor = NA, twi = NA, svf = NA, slr = NA, apr = NA, out = NULL) {
   if (is.null(pointmodel$weather) || is.null(pointmodel$weather$obs_time)) {
     stop(.incompletePointmodelMessage(), call. = FALSE)
@@ -661,9 +654,7 @@ mosaicblend <- function(path, field = NULL, format = c("rds", "nc")) {
   Smax <- tomat(soilRet$Smax)
   soilPsie <- tomat(soilRet$psie)
   soilB <- tomat(soilRet$b)
-  wetness <- .topoWetness(dtm, twi, tfact, twiwet, twiref)
-  tadd <- tomat(wetness$shift)
-  wetw <- tomat(wetness$wet)
+  tadd <- tomat(.wetnessShift(dtm, twi, tfact))
 
   # Terrain sky exposure controls diffuse and longwave exchange, while the local
   # horizon determines whether the direct solar beam is blocked at each timestep.
@@ -737,7 +728,7 @@ mosaicblend <- function(path, field = NULL, format = c("rds", "nc")) {
   # to each soil's water-content limits and its topographic wetness anomaly.
   if (needSurfaceSoilm) {
     if (is.null(pointmodel$model$theta0)) stop(.incompletePointmodelMessage(), call. = FALSE)
-    raw$soilm <- soilmDistributeCpp(Smax, soilPsie, soilB, tadd, wetw, pointmodel$model$theta0,
+    raw$soilm <- soilmDistributeCpp(Smax, soilPsie, soilB, tadd, pointmodel$model$theta0,
                                     climdata$temp, climdata$relhum, tsteps)
   } else {
     raw$soilm <- naArr3
@@ -746,7 +737,7 @@ mosaicblend <- function(path, field = NULL, format = c("rds", "nc")) {
   # stomata of each cell see.
   if (needGroundTemp) {
     if (is.null(pointmodel$model$thetaroot)) stop(.incompletePointmodelMessage(), call. = FALSE)
-    soilmRoot <- soilmDistributeCpp(Smax, soilPsie, soilB, tadd, wetw, pointmodel$model$thetaroot,
+    soilmRoot <- soilmDistributeCpp(Smax, soilPsie, soilB, tadd, pointmodel$model$thetaroot,
                                     climdata$temp, climdata$relhum, tsteps)
   }
 
@@ -839,7 +830,7 @@ mosaicblend <- function(path, field = NULL, format = c("rds", "nc")) {
     # Soil moisture at depth uses the reference moisture trajectory at that same
     # depth, redistributed spatially with the same soil/topographic constraints.
     soilm_below <- if (needBelowSoilm) {
-      soilmDistributeCpp(Smax, soilPsie, soilB, tadd, wetw, pointmodel$model$thetazbelow,
+      soilmDistributeCpp(Smax, soilPsie, soilB, tadd, pointmodel$model$thetazbelow,
                          climdata$temp, climdata$relhum, tsteps)
     } else {
       naArr3
@@ -941,9 +932,9 @@ mosaicblend <- function(path, field = NULL, format = c("rds", "nc")) {
 
 # Convert the raw spatial/time arrays from the single-reference calculation into
 # georeferenced raster time series matching the input terrain.
-.rungridmodel1 <- function(pointmodel, vegp, soilc, dtm, reqhgt = 0, tfact = 1.7, twiwet = 10, twiref = NULL,
+.rungridmodel1 <- function(pointmodel, vegp, soilc, dtm, reqhgt = 0, tfact = 1.7,
                            hor = NA, twi = NA, svf = NA, slr = NA, apr = NA, out = NULL) {
-  result <- .gridmodelCore1(pointmodel, vegp, soilc, dtm, reqhgt, tfact, twiwet, twiref,
+  result <- .gridmodelCore1(pointmodel, vegp, soilc, dtm, reqhgt, tfact,
                              hor, twi, svf, slr, apr, out)
   # Restore the terrain extent and coordinate reference system on every output field.
   .gridOutputRasters(result, dtm, .fieldsAtHeight(reqhgt))
@@ -954,7 +945,7 @@ mosaicblend <- function(path, field = NULL, format = c("rds", "nc")) {
 # surrounding coarse climate field, with smooth resampling where appropriate, then
 # receives the same local terrain, vegetation, soil and vertical-profile adjustments
 # as the single-reference pathway.
-.gridmodelCore2 <- function(pointmodela, vegp, soilc, dtm, reqhgt = 0, tfact = 1.7, twiwet = 10, twiref = NULL,
+.gridmodelCore2 <- function(pointmodela, vegp, soilc, dtm, reqhgt = 0, tfact = 1.7,
                             altcorrect = 0, hor = NA, twi = NA, svf = NA,
                             slr = NA, apr = NA, out = NULL) {
   # The coarse grid defines where independent reference energy-balance solutions
@@ -1150,9 +1141,7 @@ mosaicblend <- function(path, field = NULL, format = c("rds", "nc")) {
   Smax <- tomat(soilRet$Smax)
   soilPsie <- tomat(soilRet$psie)
   soilB <- tomat(soilRet$b)
-  wetness <- .topoWetness(dtm, twi, tfact, twiwet, twiref)
-  tadd <- tomat(wetness$shift)
-  wetw <- tomat(wetness$wet)
+  tadd <- tomat(.wetnessShift(dtm, twi, tfact))
 
   # Terrain controls exposure to diffuse/longwave sky radiation and whether the
   # direct solar beam is blocked by the local horizon. Vegetation shading is handled
@@ -1211,7 +1200,7 @@ mosaicblend <- function(path, field = NULL, format = c("rds", "nc")) {
   # fine cell according to local soil limits and topographic wetness.
   if (needSurfaceSoilm) {
     theta0Fine <- .coarseListToFineArray(modelList, "theta0", nT, dtmc, dtm)
-    raw$soilm <- soilmDistributeCpp(Smax, soilPsie, soilB, tadd, wetw, theta0Fine,
+    raw$soilm <- soilmDistributeCpp(Smax, soilPsie, soilB, tadd, theta0Fine,
                                     climdata$temp, climdata$relhum, nT)
   } else {
     theta0Fine <- naArr3
@@ -1223,7 +1212,7 @@ mosaicblend <- function(path, field = NULL, format = c("rds", "nc")) {
     if (any(vapply(modelList, function(m) !is.null(m) && is.null(m$thetaroot), logical(1)))) {
       stop(.incompletePointmodelMessage(), call. = FALSE)
     }
-    soilmRoot <- soilmDistributeCpp(Smax, soilPsie, soilB, tadd, wetw,
+    soilmRoot <- soilmDistributeCpp(Smax, soilPsie, soilB, tadd,
                                     .coarseListToFineArray(modelList, "thetaroot", nT, dtmc, dtm),
                                     climdata$temp, climdata$relhum, nT)
   }
@@ -1318,7 +1307,7 @@ mosaicblend <- function(path, field = NULL, format = c("rds", "nc")) {
 
     soilm_below <- if (needBelowSoilm) {
       thetazbelowFine <- .coarseListToFineArray(modelList, "thetazbelow", nT, dtmc, dtm)
-      soilmDistributeCpp(Smax, soilPsie, soilB, tadd, wetw, thetazbelowFine,
+      soilmDistributeCpp(Smax, soilPsie, soilB, tadd, thetazbelowFine,
                          climdata$temp, climdata$relhum, nT)
     } else {
       naArr3
@@ -1405,10 +1394,10 @@ mosaicblend <- function(path, field = NULL, format = c("rds", "nc")) {
 }
 
 # Convert coarse-reference raw arrays into georeferenced fine-grid raster time series.
-.rungridmodel2 <- function(pointmodela, vegp, soilc, dtm, reqhgt = 0, tfact = 1.7, twiwet = 10, twiref = NULL,
+.rungridmodel2 <- function(pointmodela, vegp, soilc, dtm, reqhgt = 0, tfact = 1.7,
                             altcorrect = 0, hor = NA, twi = NA, svf = NA,
                             slr = NA, apr = NA, out = NULL) {
-  result <- .gridmodelCore2(pointmodela, vegp, soilc, dtm, reqhgt, tfact, twiwet, twiref,
+  result <- .gridmodelCore2(pointmodela, vegp, soilc, dtm, reqhgt, tfact,
                              altcorrect, hor, twi, svf, slr, apr, out)
   # Restore the terrain extent and coordinate reference system on each field.
   .gridOutputRasters(result, dtm, .fieldsAtHeight(reqhgt))
@@ -1418,7 +1407,7 @@ mosaicblend <- function(path, field = NULL, format = c("rds", "nc")) {
 # Fixed terrain and soil properties are prepared once, while canopy structure and
 # optical properties are resolved for each modelled day before the radiation, wind
 # and energy-balance shortcuts are applied.
-.rungridmodel3 <- function(pointmodel, vegp, soilc, dtm, reqhgt = 0, tfact = 1.7, twiwet = 10, twiref = NULL,
+.rungridmodel3 <- function(pointmodel, vegp, soilc, dtm, reqhgt = 0, tfact = 1.7,
                            hor = NA, twi = NA, svf = NA, slr = NA, apr = NA, out = NULL,
                            splineveg = FALSE) {
   if (is.null(pointmodel$weather) || is.null(pointmodel$weather$obs_time)) {
@@ -1541,9 +1530,7 @@ mosaicblend <- function(path, field = NULL, format = c("rds", "nc")) {
   Smax <- tomat(soilRet$Smax)
   soilPsie <- tomat(soilRet$psie)
   soilB <- tomat(soilRet$b)
-  wetness <- .topoWetness(dtm, twi, tfact, twiwet, twiref)
-  tadd <- tomat(wetness$shift)
-  wetw <- tomat(wetness$wet)
+  tadd <- tomat(.wetnessShift(dtm, twi, tfact))
   sky <- .horizonAndSkyview(dtm, hor, svf)
   svfa <- tomat(sky$svf)
   hora <- sky$hora
@@ -1648,7 +1635,7 @@ mosaicblend <- function(path, field = NULL, format = c("rds", "nc")) {
                 needLeafTemp = needLeafTemp,
                 group = group, leafphys = leafphys,
                 grefm = grefm, slope = slope, aspect = aspect, svfa = svfa, hora = hora,
-                Smax = Smax, soilPsie = soilPsie, soilB = soilB, tadd = tadd, wetw = wetw,
+                Smax = Smax, soilPsie = soilPsie, soilB = soilB, tadd = tadd,
                 zref = zref, zrefRepresentative = zref, dRef = dRef, zmRef = zmRef,
                 campbellMats = campbellMats,
                 refVq = pointmodel$soilc$Vq[1], refVm = pointmodel$soilc$Vm[1],
@@ -1749,7 +1736,7 @@ mosaicblend <- function(path, field = NULL, format = c("rds", "nc")) {
   }
 
   if (fixed$needSurfaceSoilm) {
-    raw$soilm <- soilmDistributeCpp(fixed$Smax, fixed$soilPsie, fixed$soilB, fixed$tadd, fixed$wetw, day$reftheta0,
+    raw$soilm <- soilmDistributeCpp(fixed$Smax, fixed$soilPsie, fixed$soilB, fixed$tadd, day$reftheta0,
                                     day$climdata$temp, day$climdata$relhum, tsteps)
   } else {
     raw$soilm <- naArr3
@@ -1758,7 +1745,7 @@ mosaicblend <- function(path, field = NULL, format = c("rds", "nc")) {
   if (fixed$needGroundTemp) {
     # The reference root-zone soil water, distributed as the surface's is: the
     # water the stomata of each cell see.
-    soilmRoot <- soilmDistributeCpp(fixed$Smax, fixed$soilPsie, fixed$soilB, fixed$tadd, fixed$wetw, day$refthetaroot,
+    soilmRoot <- soilmDistributeCpp(fixed$Smax, fixed$soilPsie, fixed$soilB, fixed$tadd, day$refthetaroot,
                                     day$climdata$temp, day$climdata$relhum, tsteps)
     sr <- .cellSurfaceResistance(raw, day$climdata$swdown, day$climdata$difrad, day$climdata$temp,
                                  day$climdata$relhum, day$climdata$pres, day$precip, day$obstime$year,
@@ -1815,7 +1802,7 @@ mosaicblend <- function(path, field = NULL, format = c("rds", "nc")) {
       naArr3
     }
     soilm_below <- if (fixed$needBelowSoilm) {
-      soilmDistributeCpp(fixed$Smax, fixed$soilPsie, fixed$soilB, fixed$tadd, fixed$wetw, day$refthetazbelow,
+      soilmDistributeCpp(fixed$Smax, fixed$soilPsie, fixed$soilB, fixed$tadd, day$refthetazbelow,
                          day$climdata$temp, day$climdata$relhum, tsteps)
     } else {
       naArr3
@@ -1902,7 +1889,7 @@ mosaicblend <- function(path, field = NULL, format = c("rds", "nc")) {
 # This is the most spatially and temporally resolved shortcut pathway: atmospheric
 # and reference surface state vary across the coarse climate grid, while canopy
 # structure can also change by day on the fine terrain grid.
-.rungridmodel4 <- function(pointmodela, vegp, soilc, dtm, reqhgt = 0, tfact = 1.7, twiwet = 10, twiref = NULL,
+.rungridmodel4 <- function(pointmodela, vegp, soilc, dtm, reqhgt = 0, tfact = 1.7,
                            altcorrect = 0, hor = NA, twi = NA, svf = NA,
                            slr = NA, apr = NA, out = NULL, splineveg = FALSE) {
   if (is.null(pointmodela$points) || is.null(pointmodela$dtmc)) {
@@ -2100,9 +2087,7 @@ mosaicblend <- function(path, field = NULL, format = c("rds", "nc")) {
   Smax <- tomat(soilRet$Smax)
   soilPsie <- tomat(soilRet$psie)
   soilB <- tomat(soilRet$b)
-  wetness <- .topoWetness(dtm, twi, tfact, twiwet, twiref)
-  tadd <- tomat(wetness$shift)
-  wetw <- tomat(wetness$wet)
+  tadd <- tomat(.wetnessShift(dtm, twi, tfact))
   sky <- .horizonAndSkyview(dtm, hor, svf)
   svfa <- tomat(sky$svf)
   hora <- sky$hora
@@ -2240,7 +2225,7 @@ mosaicblend <- function(path, field = NULL, format = c("rds", "nc")) {
                 needLeafTemp = needLeafTemp,
                 group = group, leafphys = leafphys,
                 grefm = grefm, slope = slope, aspect = aspect, svfa = svfa, hora = hora,
-                Smax = Smax, soilPsie = soilPsie, soilB = soilB, tadd = tadd, wetw = wetw,
+                Smax = Smax, soilPsie = soilPsie, soilB = soilB, tadd = tadd,
                 zref = as.vector(zrefFine), zrefRepresentative = zrefRepresentative,
                 dRef = as.vector(dRefFine), zmRef = as.vector(zmRefFine),
                 campbellMats = campbellMats,

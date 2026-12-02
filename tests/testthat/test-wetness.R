@@ -7,15 +7,28 @@ box <- terra::ext(terra::xmin(e), terra::xmin(e) + 8 * terra::res(d)[1],
 crp <- function(x) terra::crop(terra::rast(x), box)
 dm <- crp(dtmcaerth); vg <- lapply(vegp, crp); sl <- lapply(soilc, crp)
 
-test_that("the anchor is the typical-landscape index for the cell size, and twiref replaces it", {
-  anchor <- microclimf:::.referenceWetnessIndex(dm)
-  expect_equal(anchor, 8 + 0.5 * log(terra::res(dm)[1] / 10))
-  # An index equal to the anchor everywhere leaves the reference's moisture unshifted.
-  w <- microclimf:::.topoWetness(dm, dm * 0 + anchor, tfact = 1.7, twiwet = Inf)
-  expect_true(all(terra::values(w$shift) == 0, na.rm = TRUE))
-  expect_true(all(terra::values(w$wet) == 0, na.rm = TRUE))
-  w <- microclimf:::.topoWetness(dm, dm * 0 + 5, tfact = 2, twiwet = Inf, twiref = 7)
-  expect_true(all(terra::values(w$shift) == -1, na.rm = TRUE))
+test_that("a uniform index gives no shift, and an area narrower than the neighbourhood is measured against its mean", {
+  a <- microclimf:::.wetnessAnomaly(dm, dm * 0 + 7)
+  expect_true(all(terra::values(a) == 0, na.rm = TRUE))
+  idx <- terra::mask(terra::init(dm, "col"), dm)
+  a <- microclimf:::.wetnessAnomaly(dm, idx)
+  expect_equal(terra::values(a)[, 1],
+               terra::values(idx)[, 1] - terra::global(idx, mean, na.rm = TRUE)[1, 1])
+  expect_equal(terra::values(microclimf:::.wetnessShift(dm, a, 2)), terra::values(a) / 2)
+  # An anomaly handed back in, as rungridmodelbig() hands it to each tile, is kept.
+  expect_identical(terra::values(microclimf:::.wetnessAnomaly(dm, a)), terra::values(a))
+})
+
+test_that("each cell is measured against its surroundings, not the whole area", {
+  # A 3 km square at 100 m whose index rises by 1 per km from west to east.
+  r <- terra::rast(nrows = 30, ncols = 30, xmin = 0, xmax = 3000, ymin = 0, ymax = 3000,
+                   crs = "EPSG:27700")
+  idx <- 8 + terra::init(r, "x") / 1000
+  a <- terra::values(microclimf:::.wetnessAnomaly(r, idx))[, 1]
+  x <- terra::xyFromCell(r, seq_len(terra::ncell(r)))[, 1]
+  interior <- x > 600 & x < 2400
+  # Against the area's mean, the interior would range over -0.9 to +0.9.
+  expect_lt(max(abs(a[interior])), 0.15)
 })
 
 test_that("unshifted cells keep the reference water content, and no cell is drier than air-dry soil or the reference", {
@@ -27,42 +40,22 @@ test_that("unshifted cells keep the reference water content, and no cell is drie
   psiAirDry <- 8.314 * (20 + 273.15) / 0.018015 * log(0.48)
   dry <- as.vector(smax) * (as.vector(psie) / -psiAirDry)^(1 / as.vector(b))
   # With no shift each cell takes the reference's water content.
-  s0 <- microclimf:::soilmDistributeCpp(smax, psie, b, m(0), m(0), theta0, Ta, rh, 2)
+  s0 <- microclimf:::soilmDistributeCpp(smax, psie, b, m(0), theta0, Ta, rh, 2)
   expect_equal(as.vector(s0[1, , 1]), rep(0.2, 3), tolerance = 1e-12)
   expect_equal(as.vector(s0[1, , 2]), rep(0.05, 3), tolerance = 1e-12)
   # A large negative shift stops at each soil's air-dry water content, or at the reference where drier.
-  s1 <- microclimf:::soilmDistributeCpp(smax, psie, b, m(-30), m(0), theta0, Ta, rh, 2)
+  s1 <- microclimf:::soilmDistributeCpp(smax, psie, b, m(-30), theta0, Ta, rh, 2)
   expect_equal(as.vector(s1[1, , 1]), pmin(dry, 0.2), tolerance = 1e-12)
   expect_equal(as.vector(s1[1, , 2]), pmin(dry, 0.05), tolerance = 1e-12)
 })
 
-test_that("the wet weight is 1 at and above the threshold and falls off below it", {
-  idx <- dm
-  terra::values(idx) <- rep(c(6, 9, 9.5, 10, 12), length.out = terra::ncell(dm))
-  w <- terra::values(microclimf:::.topoWetness(dm, idx, tfact = 1.7, twiwet = 10)$wet)[, 1]
-  i <- terra::values(idx)[, 1]
-  ok <- is.finite(i)
-  expect_true(all(w[ok & i >= 10] == 1))
-  expect_equal(unique(w[ok & i == 9.5]), exp(-1))
-  expect_equal(unique(w[ok & i == 9]), exp(-2))
-  expect_lt(max(w[ok & i == 6]), 1e-3)
-})
-
-test_that("ground at or above the wet threshold is saturated in every hour, and other ground is untouched", {
+test_that("a uniform index gives every cell the reference run's water content", {
   wx <- climdata[(170 * 24 + 1):(172 * 24), ]
   pm <- subsetpointmodel(suppressWarnings(runpointmodel(wx, reqhgt = 0, dtm = dtmcaerth, vegp = vegp,
                                                         soilc = soilc, matemp = 11, runchecks = FALSE)), days = 2)
-  # An index of 12 in the western half and 3 in the eastern half.
-  idx <- dm * 0 + 3
-  idx[, 1:4] <- 12
-  idx <- terra::mask(idx, dm)
-  run <- function(twiwet) suppressWarnings(rungridmodel(pm, reqhgt = 0, dtm = dm, vegp = vg, soilc = sl, twi = idx,
-                                                        twiwet = twiwet, out = c(soilm = TRUE)))$soilm
-  lim <- terra::values(run(10)); nolim <- terra::values(run(Inf))
-  west <- which(terra::values(idx)[, 1] == 12); east <- which(terra::values(idx)[, 1] == 3)
-  smax <- terra::values(terra::classify(sl$soiltype, cbind(soilparamstable$Number, soilparamstable$Smax)))[, 1]
-  expect_equal(lim[west, ], matrix(smax[west], length(west), ncol(lim)), ignore_attr = TRUE)
-  expect_true(all(nolim[west, ] < smax[west]))
-  # Seven index units below the threshold the weight is exp(-14).
-  expect_lt(max(abs(lim[east, ] - nolim[east, ])), 1e-6)
+  idx <- terra::mask(dm * 0 + 5, dm)
+  s <- terra::values(suppressWarnings(rungridmodel(pm, reqhgt = 0, dtm = dm, vegp = vg, soilc = sl, twi = idx,
+                                                   out = c(soilm = TRUE)))$soilm)
+  land <- !is.na(terra::values(dm)[, 1])
+  expect_equal(s[land, ], matrix(pm$model$theta0, sum(land), ncol(s), byrow = TRUE), ignore_attr = TRUE)
 })

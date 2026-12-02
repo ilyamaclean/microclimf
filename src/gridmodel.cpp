@@ -884,12 +884,11 @@ namespace gridmodel {
 
     // Distribute the reference soil moisture across the landscape. The
     // reference water content, as a degree of saturation of the cell's soil,
-    // is shifted in logit space by the cell's topographic-wetness anomaly, held
-    // no drier than the cell's soil when air-dry in that day's driest air, or
-    // than the reference where that is drier, then raised toward saturation by
-    // the cell's wet weight (1 where the ground is permanently wet).
+    // is shifted in logit space by the cell's topographic-wetness anomaly and
+    // held no drier than the cell's soil when air-dry in that day's driest
+    // air, or than the reference where that is drier.
     NumericVector soilmDistributeCpp(NumericMatrix Smax, NumericMatrix psie, NumericMatrix b,
-        NumericMatrix tadd, NumericMatrix wet, NumericVector theta0, NumericVector Ta,
+        NumericMatrix tadd, NumericVector theta0, NumericVector Ta,
         NumericVector rh, int tsteps)
     {
         int rows = Smax.nrow();
@@ -905,10 +904,8 @@ namespace gridmodel {
             for (int j = 0; j < cols; ++j) {
                 double smx = Smax(i, j);
                 double ta = tadd(i, j);
-                double w = wet(i, j);
                 if (NumericMatrix::is_na(smx) || NumericMatrix::is_na(psie(i, j)) ||
-                    NumericMatrix::is_na(b(i, j)) || NumericMatrix::is_na(ta) ||
-                    NumericMatrix::is_na(w)) continue;
+                    NumericMatrix::is_na(b(i, j)) || NumericMatrix::is_na(ta)) continue;
                 pointmodel::soilpstruct sp = miniSoilpCpp(0.0, 0.0, 0.0, 0.0, smx, psie(i, j), b(i, j));
                 for (int d0 = 0; d0 < tsteps; d0 += 24) {
                     int d1 = std::min(d0 + 24, tsteps);
@@ -937,7 +934,7 @@ namespace gridmodel {
                         double thetaCell = smx / (1.0 + std::exp(-lt));
                         double thetaFloor = std::min(thetaAirDry, theta0_i);
                         if (thetaCell < thetaFloor) thetaCell = thetaFloor;
-                        soilm[idx] = thetaCell + w * (smx - thetaCell);
+                        soilm[idx] = thetaCell;
                     }
                 }
             }
@@ -2260,10 +2257,10 @@ Rcpp::NumericVector referenceGroundResistCpp(Rcpp::NumericVector uref, Rcpp::Num
 
 // [[Rcpp::export]]
 Rcpp::NumericVector soilmDistributeCpp(Rcpp::NumericMatrix Smax, Rcpp::NumericMatrix psie,
-    Rcpp::NumericMatrix b, Rcpp::NumericMatrix tadd, Rcpp::NumericMatrix wet,
+    Rcpp::NumericMatrix b, Rcpp::NumericMatrix tadd,
     Rcpp::NumericVector theta0, Rcpp::NumericVector Ta, Rcpp::NumericVector rh, int tsteps)
 {
-    return gridmodel::soilmDistributeCpp(Smax, psie, b, tadd, wet, theta0, Ta, rh, tsteps);
+    return gridmodel::soilmDistributeCpp(Smax, psie, b, tadd, theta0, Ta, rh, tsteps);
 }
 
 // [[Rcpp::export]]

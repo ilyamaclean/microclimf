@@ -1204,44 +1204,59 @@ createsoilc <- function(soiltype = "Clay loam", nlayers = 15, totalDepth = 2, sl
                  min_slope = .TWI_MIN_SLOPE, fillna = TRUE)
 }
 
-# Topographic wetness index at which a cell takes the reference run's soil
-# moisture: the mean index of a typical landscape, which rises with cell size
-# by about half the logarithm of cell size.
-.TWI_REF_10M <- 8
-.TWI_REF_SCALE <- 0.5
-.referenceWetnessIndex <- function(dtm) {
-  .TWI_REF_10M + .TWI_REF_SCALE * log(terra::res(.unpackRaster(dtm))[1] / 10)
-}
+# Width (m) of the stretch of landscape whose mean wetness index is taken as
+# the reference run's, and the fewest cells it may span. Lateral flow moves
+# water without creating it, so the typical cell of a stretch of landscape
+# neither gains nor loses water, as the reference run does.
+.TWI_LOCAL_WIDTH <- 1000
+.TWI_LOCAL_MINCELLS <- 5
 
-# Width, in units of the topographic wetness index, over which ground just
-# below the wet threshold is joined to saturated ground at and above it.
-.TWI_WET_JOIN <- 0.5
-
-# The two terms by which topographic wetness redistributes reference soil
-# moisture across the landscape.
-#   shift: the log-scaled topographic wetness index less the reference run's
-#     (.referenceWetnessIndex, or twiref where supplied), divided by tfact. Positive values identify
-#     cells topographically wetter than the reference run and negative values
-#     drier ones.
-#   wet: the share of the gap to saturation closed in every hour. It is 1 at
-#     and above the wet threshold twiwet, where the ground is permanently
-#     saturated, and falls off exponentially below it over .TWI_WET_JOIN, so
-#     that cells either side of the threshold do not differ by a step.
-# Supplied TWI is treated as raw and log-transformed when its magnitude
+# Each cell's log topographic wetness index less the mean index of the
+# landscape around it: positive where the cell is wetter than the reference
+# run, negative where drier. The local mean is the mean over blocks
+# .TWI_LOCAL_WIDTH wide (at least .TWI_LOCAL_MINCELLS cells), interpolated back
+# to every cell; over an area narrower than a block it is the area's mean.
+# Comparing each cell with its surroundings rather than with a fixed value
+# keeps the result much the same whatever the cell size or the extent of the
+# area, as the index itself rises with cell size. Computed once for the whole
+# landscape, before any tiling, so that every tile sees the same values.
+# A supplied index is treated as raw and log-transformed when its magnitude
 # indicates an unlogged index -- log-TWI rarely exceeds ~25-30 while raw TWI
 # reaches into the hundreds or thousands, so a value above 50 is taken as raw.
-# An index not supplied is computed from dtm (.wetnessIndex).
-.topoWetness <- function(dtm, twi, tfact, twiwet, twiref = NULL) {
+# An index not supplied is computed from dtm (.wetnessIndex). The result is
+# named "wetness_anomaly", and a raster of that name is returned unchanged, so
+# that a tile handed the landscape's anomaly by rungridmodelbig() keeps it.
+.wetnessAnomaly <- function(dtm, twi) {
   if (is.logical(twi)) {
     ltwi <- .wetnessIndex(dtm)
   } else {
-    if (inherits(twi, "PackedSpatRaster")) twi <- terra::rast(twi)
+    twi <- .unpackRaster(twi)
+    if (identical(names(twi), "wetness_anomaly")) return(twi)
     maxtwi <- max(terra::values(twi), na.rm = TRUE)
     ltwi <- if (maxtwi > 50) log(twi) else twi
   }
-  anchor <- if (is.null(twiref)) .referenceWetnessIndex(dtm) else twiref
-  list(shift = (ltwi - anchor) / tfact,
-       wet = terra::clamp(exp((ltwi - twiwet) / .TWI_WET_JOIN), upper = 1))
+  dx <- terra::res(ltwi)[1]
+  f <- max(1, round(max(.TWI_LOCAL_WIDTH, .TWI_LOCAL_MINCELLS * dx) / dx))
+  areaMean <- terra::global(ltwi, mean, na.rm = TRUE)[1, 1]
+  if (f >= max(dim(ltwi)[1:2])) {
+    local <- areaMean
+  } else {
+    local <- terra::resample(terra::aggregate(ltwi, f, mean, na.rm = TRUE), ltwi,
+                             method = "bilinear")
+    local <- terra::cover(local, ltwi * 0 + areaMean)
+  }
+  out <- ltwi - local
+  names(out) <- "wetness_anomaly"
+  out
+}
+
+# The shift, on the logit of the degree of saturation, by which topographic
+# wetness moves each cell's soil moisture from the reference run's: the
+# wetness anomaly over tfact. The model's entry points pass the anomaly from
+# .wetnessAnomaly() down as twi; NA computes it from dtm.
+.wetnessShift <- function(dtm, twi, tfact) {
+  if (is.logical(twi)) twi <- .wetnessAnomaly(dtm, twi)
+  .unpackRaster(twi) / tfact
 }
 
 # =========================================================================== #

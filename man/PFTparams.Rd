@@ -24,7 +24,7 @@ A data frame with columns:
 }
 \source{
 Photosynthesis parameters are from Harper et al. (2016), Table 2; plant hydraulic parameters are
-from Eller et al. (2020), Table 2.
+  from Eller et al. (2020), Table 2.
 }
 \usage{
 PFTparams
